@@ -1,17 +1,19 @@
 # FlowDrop SmartExtract
 
-SmartExtract is a separate, offline Windows app for local ZIP and ZIP64 archives. The archive and extracted bytes stay on your local drive. The FlowDrop website has a `/smartextract` information page with links for the Windows app.
+SmartExtract is a separate, offline Windows app for local ZIP, ZIP64 and single-volume RAR archives. The archive and extracted bytes stay on your local drive. The FlowDrop website has a `/smartextract` information page with links for the Windows app.
 
 ## Use the desktop app
 
 1. Start `FlowDropSmartExtract.exe` from its extracted application folder, or run `python -m smartextract` from the project root after installing the desktop dependencies.
-2. Drop a ZIP onto the window and choose an existing output folder on an NTFS volume.
-3. Select **Inspect ZIP**. Review the entry order, available space, conventional peak, estimated peak and reclaimable allocation. Select **Progressive extraction** and inspect again to see the alternative plan.
+2. Drop a ZIP or RAR archive onto the window and choose an existing output folder on an NTFS volume.
+3. Select **Inspect archive**. Review the entry order, available space, conventional peak, estimated peak and reclaimable allocation. For ZIP files, select **Progressive extraction** and inspect again to see the alternative plan.
 4. Start with **Safe extraction** by leaving the progressive checkbox clear. To consume the archive, enable progressive mode and confirm the source path in the destructive confirmation dialog. Progressive extraction requires the archive and output on the **same local NTFS volume**.
 5. Pause or cancel if needed. The **Recovery** tab lists jobs and lets you resume an interrupted extraction. Keep your extracted files, staging directory, source and journal together until the job finishes.
 6. Use **Delete consumed ZIP** from Recovery only after a progressive job completes. This checks the saved files and asks for a separate confirmation before removing the source.
 
 Progressive extraction permanently zeroes the covered compressed ranges. An interrupted source ZIP is for SmartExtract recovery and can fail verification in ordinary ZIP readers. The logical ZIP size remains unchanged while physical disk allocation can fall. [Microsoft sparse file operations](https://learn.microsoft.com/en-us/windows/win32/fileio/sparse-file-operations)
+
+RAR extraction uses safe mode and preserves the source archive. It supports single-volume RAR 3/4 and RAR5 archives, including solid compression. Solid entries are decoded in archive order. Recovery may replay earlier entries to rebuild the decoder dictionary. Space requirements include the full extracted output. Password-protected archives, volumes, link records and dictionaries above 512 MiB are unsupported.
 
 ## How space is calculated
 
@@ -47,7 +49,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m smartextract.build_windows
 ```
 
-The build creates `dist/FlowDropSmartExtract-v<version>-windows-x64.zip`. Extract the whole ZIP, launch `FlowDropSmartExtract.exe` and keep `_internal` beside it. The package keeps Qt DLLs accessible and bundles PySide6 and Shiboken license metadata. Follow the dependency licenses when distributing a build. Windows may show a publisher warning for an unsigned build. [PySide6 licensing](https://doc.qt.io/qtforpython-6/) · [PyInstaller licensing](https://pyinstaller.org/en/stable/license.html) · [Windows SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
+The build creates `dist/FlowDropSmartExtract-v<version>-windows-x64.zip`. Extract the whole ZIP, launch `FlowDropSmartExtract.exe` and keep `_internal` beside it. The package bundles the pinned RARLAB UnRAR x64 decoder and its license, and keeps the Qt DLLs and PySide6 and Shiboken license metadata accessible. The build uses checksum verification and extracts the needed files from the RARLAB package without running the installer. Windows may show a publisher warning for an unsigned build. [RARLAB developer downloads](https://www.rarlab.com/rar_add.htm) · [PySide6 licensing](https://doc.qt.io/qtforpython-6/) · [Windows SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
 
 The FlowDrop download button points to this repository’s [latest release](https://github.com/Skyadav1009/ProgressiveExtractor/releases/latest). The Windows build workflow publishes a new version when desktop code or build inputs change on `main`. Archive contents stay on the user’s PC. [GitHub Releases](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
 
@@ -63,6 +65,7 @@ python -m smartextract extract C:\Temp\example.zip C:\Temp\extracted --progressi
 `python -m smartextract jobs` lists journals. `resume` takes the exact journal path and requires `--confirm-progressive` for a progressive job. `delete-archive` takes a completed job journal and requires `--confirm-delete`.
 
 ```powershell
+python -m smartextract.prepare_unrar
 python -m unittest discover -s smartextract/tests -v
 python -m smartextract.benchmark --mib 16 --entries 4
 python -m smartextract.benchmark --mib 16 --entries 4 --progressive

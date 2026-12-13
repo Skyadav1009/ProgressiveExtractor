@@ -12,6 +12,7 @@ import zipfile
 from pathlib import Path
 
 from . import __version__
+from .prepare_unrar import prepare
 
 
 def build(version):
@@ -23,6 +24,7 @@ def build(version):
     asset = dist / f"FlowDropSmartExtract-v{version}-windows-x64.zip"
     if asset.exists():
         raise FileExistsError(f"A package already exists at {asset}.")
+    prepare()
 
     temp_root = Path(tempfile.gettempdir()).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="flowdrop-windows-build-", dir=temp_root) as temporary:
@@ -35,7 +37,8 @@ def build(version):
             "--workpath", str(build_dir / "work"), str(root / "smartextract" / "FlowDropSmartExtract.spec"),
         ], cwd=root, env={**os.environ, "SMARTEXTRACT_BUILD_VERSION": version}, check=True)
         executable = bundle / "FlowDropSmartExtract.exe"
-        if not executable.is_file() or not (bundle / "_internal").is_dir():
+        decoder = bundle / "_internal" / "smartextract" / "_unrar" / "UnRAR64.dll"
+        if not executable.is_file() or not decoder.is_file():
             raise ValueError("PyInstaller did not produce the full Windows application.")
 
         with tempfile.NamedTemporaryFile(dir=dist, prefix=".smartextract-", suffix=".zip", delete=False) as temporary_zip:

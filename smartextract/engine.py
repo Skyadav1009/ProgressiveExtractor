@@ -7,9 +7,10 @@ import shutil
 import sqlite3
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from hashlib import sha256
+from functools import partial
 from pathlib import Path
 from threading import Condition
 
@@ -17,6 +18,7 @@ from . import windows
 from .archive import BLOCK, ExtractError, Interrupted, extract_entry, inspect
 from .journal import Journal, job_summary
 from .plan import SAFETY_MARGIN, reclaim_span, round_up, storage_plan
+from .rar import Reader, SIGNATURE, inspect_rar
 
 
 JOB_ID = re.compile(r"[0-9a-f]{32}")
@@ -106,12 +108,21 @@ def verify_targets(archive, destination):
             checked_dirs.add(path)
 
 
+def inspect_archive(path, opened, progressive):
+    opened.seek(0)
+    if opened.read(len(SIGNATURE)) == SIGNATURE:
+        if progressive:
+            raise ExtractError("RAR archives use safe extraction. Turn progressive mode off and inspect again.")
+        return inspect_rar(path, os.fstat(opened.fileno()).st_size)
+    return inspect(opened)
+
+
 def analyze(source, destination, *, progressive=False):
     source, destination = windows.local_path(source), windows.local_path(destination)
     with open_archive(source, destination, progressive) as (opened, cluster):
         if progressive:
             regular_identity(opened)
-        archive = inspect(opened)
+        archive = inspect_archive(source, opened, progressive)
         verify_targets(archive, destination)
         return storage_plan(archive, opened, shutil.disk_usage(destination).free, cluster, progressive=progressive)
 
@@ -122,9 +133,9 @@ def new_job(source, destination, *, progressive=False, confirmed=False, registry
     source, destination = windows.local_path(source), windows.local_path(destination)
     directory = windows.local_path(registry if registry is not None else jobs_directory())
     with open_archive(source, destination, progressive) as (opened, cluster):
-        archive = inspect(opened)
+        archive = inspect_archive(source, opened, progressive)
         if reviewed_metadata is not None and reviewed_metadata != archive.metadata_sha256:
-            raise ExtractError("The ZIP metadata changed after the dry-run. Inspect it again before extracting.")
+            raise ExtractError("The archive metadata changed after the dry-run. Inspect it again before extracting.")
         verify_targets(archive, destination)
         report = storage_plan(archive, opened, shutil.disk_usage(destination).free, cluster, progressive=progressive)
         if not report.fits:
@@ -167,12 +178,13 @@ def open_job(path):
             yield journal, job
 
 
-def check_archive(opened, job, cluster):
-    archive = inspect(opened)
+def check_archive(source, opened, job, cluster):
+    archive = inspect_archive(source, opened, job["progressive"])
     identity = regular_identity(opened) if job["progressive"] else windows.identity(opened)
     if identity != job["archive_identity"] or archive.metadata_sha256 != job["metadata_sha256"] or cluster != job["cluster"]:
-        raise ExtractError("The archive identity, ZIP metadata or destination volume changed since inspection.")
-    if sorted(job["order"]) != list(range(len(archive.entries))):
+        raise ExtractError("The archive identity, metadata or destination volume changed since inspection.")
+    order = job["order"] if archive.kind == "rar" else sorted(job["order"])
+    if order != list(range(len(archive.entries))):
         raise ExtractError("The journal's entry order does not match the archive.")
     return archive
 
@@ -204,7 +216,7 @@ def ensure_space(destination, needed):
         raise ExtractError(f"Insufficient free space before the next file. Need {required:,} bytes, have {available:,} bytes.")
 
 
-def write_pending(source, journal, row, work, target, entry, cluster, checkpoint):
+def write_pending(extract, journal, row, work, target, entry, cluster, checkpoint):
     if target_stat(target) is not None:
         raise ExtractError(f"Output file already exists: {target}")
     name = row["staging"] or uuid.uuid4().hex
@@ -220,7 +232,7 @@ def write_pending(source, journal, row, work, target, entry, cluster, checkpoint
         ensure_space(target.parent, max(0, round_up(entry.size, cluster) - estimated_partial))
         destination.truncate(0)
         ensure_space(target.parent, round_up(entry.size, cluster))
-        digest = extract_entry(source, entry, destination, checkpoint)
+        digest = extract(entry, destination, checkpoint)
         os.fsync(destination.fileno())
         journal.update(entry.index, phase="prepared", digest=digest, identity=json.dumps(regular_identity(destination)))
 
@@ -286,10 +298,10 @@ def run(path, *, control=None, progress=lambda state: None, confirmed=False):
         source, destination = windows.local_path(job["archive"]), windows.local_path(job["destination"])
         work = destination / (".flowdrop-work-" + job["id"])
         with open_archive(source, destination, progressive, writable=progressive) as (opened, cluster):
-            archive = check_archive(opened, job, cluster)
+            archive = check_archive(source, opened, job, cluster)
             rows = journal.entries()
             if set(rows) != set(job["order"]):
-                raise ExtractError("The recovery journal is missing ZIP entries.")
+                raise ExtractError("The recovery journal is missing archive entries.")
             for entry in archive.entries:
                 if rows[entry.index]["phase"] == "done":
                     control.check()
@@ -297,11 +309,13 @@ def run(path, *, control=None, progress=lambda state: None, confirmed=False):
                     verify_completed(opened, destination, entry, rows[entry.index], cluster, progressive, control)
             if progressive:
                 windows.mark_sparse(opened)
-            with windows.locked_directory(work, create=True):
-                return execute(opened, archive, journal, job, rows, destination, work, control, progress)
+            decoder = Reader(source) if archive.kind == "rar" else nullcontext()
+            with windows.locked_directory(work, create=True), decoder as reader:
+                extract = reader.extract if reader else partial(extract_entry, opened)
+                return execute(opened, archive, journal, job, rows, destination, work, control, progress, extract)
 
 
-def execute(source, archive, journal, job, rows, destination, work, control, progress):
+def execute(source, archive, journal, job, rows, destination, work, control, progress, extract):
     progressive = job["progressive"]
     cluster = job["cluster"]
     done = sum(row["phase"] == "done" for row in rows.values())
@@ -335,13 +349,13 @@ def execute(source, archive, journal, job, rows, destination, work, control, pro
             if entry.is_dir:
                 if row["phase"] != "pending":
                     raise ExtractError(f"Unexpected journal phase for directory {entry.name}.")
-                extract_entry(source, entry, None, checkpoint)
+                extract(entry, None, checkpoint)
                 with windows.locked_directory(target, create=True):
                     journal.update(index, phase="done")
             else:
                 with windows.locked_directory(target.parent, create=True):
                     if row["phase"] == "pending":
-                        write_pending(source, journal, row, work, target, entry, cluster, checkpoint)
+                        write_pending(extract, journal, row, work, target, entry, cluster, checkpoint)
                         row = journal.entry(index)
                     checkpoint(entry.size, force=True, state="Verifying")
                     if row["phase"] == "prepared":
@@ -374,7 +388,7 @@ def delete_consumed(path, *, confirmed=False):
             journal.set_job("status", "deleted")
             return
         with open_archive(source, destination, True, removable=True) as (opened, cluster):
-            archive = check_archive(opened, job, cluster)
+            archive = check_archive(source, opened, job, cluster)
             rows = journal.entries()
             if set(rows) != set(job["order"]) or any(row["phase"] != "done" for row in rows.values()):
                 raise ExtractError("The journal contains unfinished entries.")

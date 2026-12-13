@@ -52,6 +52,7 @@ class Archive:
     entries: tuple[Entry, ...]
     logical_size: int
     metadata_sha256: str
+    kind: str = "zip"
 
 
 def read_at(source, offset, length):

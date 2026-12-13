@@ -23,7 +23,9 @@ version_resource = VSVersionInfo(
 analysis = Analysis(
     [str(root / "launcher.py")],
     pathex=[str(root.parent)],
-    datas=[(str(root.parent / "LICENSE"), "licenses/FlowDrop")]
+    binaries=[(str(root / "_unrar" / "UnRAR64.dll"), "smartextract/_unrar")],
+    datas=[(str(root.parent / "LICENSE"), "licenses/FlowDrop"),
+           (str(root / "_unrar" / "license.txt"), "licenses/UnRAR")]
     + copy_metadata("PySide6-Essentials") + copy_metadata("shiboken6"),
 )
 python_archive = PYZ(analysis.pure)

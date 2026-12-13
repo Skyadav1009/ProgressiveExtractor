@@ -28,7 +28,7 @@ def show_progress(state):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="python -m smartextract", description="Offline Windows ZIP extraction")
+    parser = argparse.ArgumentParser(prog="python -m smartextract", description="Offline Windows ZIP and RAR extraction")
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("gui", help="open the desktop application")
     inspect = commands.add_parser("inspect", help="show a read-only storage plan")

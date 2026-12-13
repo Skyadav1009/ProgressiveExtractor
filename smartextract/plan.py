@@ -75,7 +75,7 @@ def storage_plan(archive, source, free, cluster, *, progressive, safety_margin=S
         begin, end = reclaim_span(entry, cluster) if progressive else (0, 0)
         reclaimed = windows.allocated_bytes(source, begin, end)
         steps.append(Step(entry.index, entry.name, round_up(entry.size, cluster), reclaimed, begin, end))
-    ordered = ordered_steps(steps)
+    ordered = steps if archive.kind == "rar" else ordered_steps(steps)
     retained = required = 0
     sequence = []
     for step in ordered:

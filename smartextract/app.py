@@ -91,7 +91,7 @@ class Window(QMainWindow):
         self.tabs.addTab(self.recovery_tab(), "Recovery")
         self.tabs.currentChanged.connect(lambda _: self.refresh_jobs())
         layout.addWidget(self.tabs, 1)
-        self.status = QLabel("Select a ZIP or drop it here to estimate storage requirements.")
+        self.status = QLabel("Select a ZIP or RAR archive, or drop it here to estimate storage requirements.")
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -106,22 +106,22 @@ class Window(QMainWindow):
         form = QFormLayout()
         self.archive = QLineEdit()
         self.destination = QLineEdit()
-        self.archive.setPlaceholderText("Path to a local ZIP archive")
+        self.archive.setPlaceholderText("Path to a local ZIP or RAR archive")
         self.destination.setPlaceholderText("Path to an existing output folder")
-        self.archive.textChanged.connect(self.invalidate)
+        self.archive.textChanged.connect(self.archive_changed)
         self.destination.textChanged.connect(self.invalidate)
         self.archive_browse = QPushButton("Browse…")
         self.destination_browse = QPushButton("Browse…")
         self.archive_browse.clicked.connect(self.choose_archive)
         self.destination_browse.clicked.connect(self.choose_destination)
-        for label, path, button in (("ZIP archive", self.archive, self.archive_browse),
+        for label, path, button in (("Archive", self.archive, self.archive_browse),
                                     ("Output folder", self.destination, self.destination_browse)):
             row = QHBoxLayout()
             row.addWidget(path, 1)
             row.addWidget(button)
             form.addRow(label, row)
         layout.addLayout(form)
-        self.progressive = QCheckBox("Progressive extraction (permanently consumes verified ZIP entries)")
+        self.progressive = QCheckBox("Progressive extraction (ZIP only, permanently consumes verified entries)")
         self.progressive.toggled.connect(self.invalidate)
         layout.addWidget(self.progressive)
 
@@ -144,7 +144,7 @@ class Window(QMainWindow):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self.plan_table, 1)
         buttons = QHBoxLayout()
-        self.inspect_button = QPushButton("Inspect ZIP")
+        self.inspect_button = QPushButton("Inspect archive")
         self.start_button = QPushButton("Start extraction")
         self.start_button.setObjectName("primary")
         self.pause_button = QPushButton("Pause")
@@ -191,7 +191,7 @@ class Window(QMainWindow):
         return tab
 
     def choose_archive(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Choose ZIP archive", self.archive.text(), "ZIP archives (*.zip *.zip64)")
+        path, _ = QFileDialog.getOpenFileName(self, "Choose archive", self.archive.text(), "Archives (*.zip *.zip64 *.rar)")
         if path:
             self.archive.setText(path)
 
@@ -203,7 +203,7 @@ class Window(QMainWindow):
     def dragEnterEvent(self, event):
         urls = event.mimeData().urls()
         if (not self.busy and len(urls) == 1 and urls[0].isLocalFile()
-                and Path(urls[0].toLocalFile()).suffix.lower() in (".zip", ".zip64")):
+                and Path(urls[0].toLocalFile()).suffix.lower() in (".zip", ".zip64", ".rar")):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
@@ -222,9 +222,19 @@ class Window(QMainWindow):
             value.setText("—")
         self.sync_controls()
 
+    def is_rar_path(self):
+        return Path(self.archive.text().strip()).suffix.lower() == ".rar"
+
+    def archive_changed(self):
+        if self.is_rar_path():
+            self.progressive.setChecked(False)
+        self.invalidate()
+
     def sync_controls(self):
-        for widget in (self.archive, self.destination, self.archive_browse, self.destination_browse, self.progressive):
+        for widget in (self.archive, self.destination, self.archive_browse, self.destination_browse):
             widget.setEnabled(not self.busy)
+        self.progressive.setEnabled(not self.busy and not self.is_rar_path())
+        self.progressive.setToolTip("RAR archives use safe extraction." if self.is_rar_path() else "ZIP archives only.")
         self.inspect_button.setEnabled(not self.busy and bool(self.archive.text().strip() and self.destination.text().strip()))
         self.start_button.setEnabled(not self.busy and bool(self.plan and self.plan.fits))
         self.pause_button.setEnabled(self.busy and self.control is not None)
@@ -293,7 +303,7 @@ class Window(QMainWindow):
 
     def inspect(self):
         source, destination, progressive = self.archive.text(), self.destination.text(), self.progressive.isChecked()
-        self.perform(lambda: analyze(source, destination, progressive=progressive), self.show_plan, "Inspecting ZIP metadata…")
+        self.perform(lambda: analyze(source, destination, progressive=progressive), self.show_plan, "Inspecting archive metadata…")
 
     def show_plan(self, plan):
         self.plan = plan
